@@ -1,0 +1,523 @@
+import javax.swing.*;
+import java.awt.*;
+import java.io.*;
+import java.text.SimpleDateFormat;
+import java.util.*;
+import java.util.List;
+import java.util.ArrayList;
+
+/**
+ * FarmConnectV8
+ * - Role-based (Farmer / Vendor)
+ * - Persistent files: users.txt, items.txt, purchases.txt
+ * - Vendor: cart, UPI/COD, Help button (shows farmer phone)
+ * - Farmer: add items + View/Edit/Delete own items
+ * - Register page includes a Back button to return to Login
+ *
+ * Save as FarmConnectV8.java, then:
+ * javac FarmConnectV8.java
+ * java FarmConnectV8
+ */
+public class FarmConnectV8 {
+
+    static Map<String, String[]> users = new HashMap<>(); // username -> [password, role]
+    static Map<Integer, Item> items = new LinkedHashMap<>(); // id -> item (insertion order)
+    static int itemIdCounter = 1;
+
+    static final String USERS_FILE = "users.txt";
+    static final String ITEMS_FILE = "items.txt";
+    static final String PURCHASE_FILE = "purchases.txt";
+
+    // ---------- Item Structure ----------
+    static class Item {
+        int id;
+        String name, category, addedBy, farmerPhone, unitDesc;
+        int quantity;
+        double pricePerUnit;
+
+        String display() {
+            return String.format("[%d] %s (%s) - ₹%.2f for %s | Qty:%d | By:%s",
+                    id, name, category, pricePerUnit, unitDesc, quantity, addedBy);
+        }
+    }
+
+    static class CartItem {
+        Item item;
+        int qty;
+        CartItem(Item i, int q) { item = i; qty = q; }
+    }
+
+    // ---------- Main ----------
+    public static void main(String[] args) {
+        loadData();
+        SwingUtilities.invokeLater(FarmConnectV8::showLoginPage);
+    }
+
+    // ---------- Load Data ----------
+    private static void loadData() {
+        // load users
+        try (BufferedReader br = new BufferedReader(new FileReader(USERS_FILE))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                String[] p = line.split("\\|\\|");
+                if (p.length >= 3) users.put(p[0], new String[]{p[1], p[2]});
+            }
+        } catch (Exception ignored) {}
+
+        // load items
+        try (BufferedReader br = new BufferedReader(new FileReader(ITEMS_FILE))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                String[] p = line.split("\\|\\|");
+                if (p.length >= 8) {
+                    Item it = new Item();
+                    it.id = Integer.parseInt(p[0]);
+                    it.name = p[1];
+                    it.category = p[2];
+                    it.quantity = Integer.parseInt(p[3]);
+                    it.pricePerUnit = Double.parseDouble(p[4]);
+                    it.unitDesc = p[5];
+                    it.addedBy = p[6];
+                    it.farmerPhone = p[7];
+                    items.put(it.id, it);
+                    itemIdCounter = Math.max(itemIdCounter, it.id + 1);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    // ---------- Login Page ----------
+    private static void showLoginPage() {
+        JFrame f = new JFrame("FarmConnect Login");
+        f.setSize(420, 320);
+        f.setLayout(null);
+        f.setLocationRelativeTo(null);
+
+        JLabel userL = new JLabel("Username:");
+        userL.setBounds(60, 60, 100, 25);
+        JTextField userF = new JTextField(); userF.setBounds(160, 60, 180, 25);
+
+        JLabel passL = new JLabel("Password:");
+        passL.setBounds(60, 100, 100, 25);
+        JPasswordField passF = new JPasswordField(); passF.setBounds(160, 100, 180, 25);
+
+        JButton login = new JButton("Login");
+        login.setBounds(80, 170, 110, 30);
+        JButton register = new JButton("Register");
+        register.setBounds(220, 170, 110, 30);
+
+        f.add(userL); f.add(userF); f.add(passL); f.add(passF); f.add(login); f.add(register);
+
+        login.addActionListener(_ -> {
+            String u = userF.getText().trim();
+            String p = new String(passF.getPassword());
+            if (u.isEmpty() || p.isEmpty()) {
+                JOptionPane.showMessageDialog(f, "Enter username and password.");
+                return;
+            }
+            if (users.containsKey(u) && users.get(u)[0].equals(p)) {
+                f.dispose();
+                String role = users.get(u)[1];
+                if ("Farmer".equalsIgnoreCase(role)) showFarmerPage(u);
+                else showVendorPage(u);
+            } else {
+                JOptionPane.showMessageDialog(f, "Invalid credentials!");
+            }
+        });
+
+        register.addActionListener(_ -> { f.dispose(); showRegisterPage(); });
+
+        f.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        f.setVisible(true);
+    }
+
+    // ---------- Register (now with Back button) ----------
+    private static void showRegisterPage() {
+        JFrame f = new JFrame("Register");
+        f.setSize(420, 330);
+        f.setLayout(null);
+        f.setLocationRelativeTo(null);
+
+        JLabel userL = new JLabel("Username:");
+        userL.setBounds(60, 60, 100, 25);
+        JTextField userF = new JTextField(); userF.setBounds(160, 60, 180, 25);
+
+        JLabel passL = new JLabel("Password:");
+        passL.setBounds(60, 100, 100, 25);
+        JPasswordField passF = new JPasswordField(); passF.setBounds(160, 100, 180, 25);
+
+        JComboBox<String> roleBox = new JComboBox<>(new String[]{"Farmer", "Vendor"});
+        roleBox.setBounds(160, 140, 180, 25);
+
+        JButton submit = new JButton("Register");
+        submit.setBounds(80, 200, 110, 30);
+
+        JButton back = new JButton("Back");
+        back.setBounds(240, 200, 100, 30);
+
+        f.add(userL); f.add(userF); f.add(passL); f.add(passF);
+        f.add(roleBox); f.add(submit); f.add(back);
+
+        // Register action
+        submit.addActionListener(_ -> {
+            String u = userF.getText().trim(), p = new String(passF.getPassword());
+            String r = (String) roleBox.getSelectedItem();
+            if (u.isEmpty() || p.isEmpty()) {
+                JOptionPane.showMessageDialog(f, "Fill all fields!");
+                return;
+            }
+            if (users.containsKey(u)) {
+                JOptionPane.showMessageDialog(f, "User already exists!");
+                return;
+            }
+            users.put(u, new String[]{p, r});
+            try (FileWriter fw = new FileWriter(USERS_FILE, true)) {
+                fw.write(u + "||" + p + "||" + r + "\n");
+            } catch (Exception ex) { ex.printStackTrace(); }
+            JOptionPane.showMessageDialog(f, "Registered successfully!");
+            f.dispose();
+            showLoginPage();
+        });
+
+        // Back action: return to login WITHOUT saving anything
+        back.addActionListener(_ -> {
+            f.dispose();
+            showLoginPage();
+        });
+
+        f.setVisible(true);
+    }
+
+    // ---------- Farmer Page (with View/Edit/Delete) ----------
+    private static void showFarmerPage(String username) {
+        JFrame f = new JFrame("Farmer Dashboard");
+        f.setSize(560, 440);
+        f.setLayout(null);
+        f.setLocationRelativeTo(null);
+
+        JLabel w = new JLabel("Welcome, " + username + " (Farmer)", SwingConstants.CENTER);
+        w.setFont(new Font("Arial", Font.BOLD, 16));
+        w.setBounds(80, 10, 400, 30);
+        f.add(w);
+
+        JLabel nameL = new JLabel("Item Name:");
+        JTextField nameF = new JTextField();
+        nameL.setBounds(40, 60, 100, 25);
+        nameF.setBounds(160, 60, 320, 25);
+
+        JLabel catL = new JLabel("Category:");
+        JComboBox<String> catBox = new JComboBox<>(new String[]{"Seeds","Machinery","Fertilizer","Produce"});
+        catL.setBounds(40, 100, 100, 25);
+        catBox.setBounds(160, 100, 200, 25);
+
+        JLabel qtyL = new JLabel("Quantity:");
+        JTextField qtyF = new JTextField();
+        qtyL.setBounds(40, 140, 100, 25);
+        qtyF.setBounds(160, 140, 120, 25);
+
+        JLabel priceL = new JLabel("Price (₹):");
+        JTextField priceF = new JTextField();
+        priceL.setBounds(300, 140, 70, 25);
+        priceF.setBounds(370, 140, 110, 25);
+
+        JLabel unitL = new JLabel("Unit:");
+        JTextField unitF = new JTextField();
+        unitL.setBounds(40, 180, 100, 25);
+        unitF.setBounds(160, 180, 320, 25);
+
+        JLabel phoneL = new JLabel("Phone:");
+        JTextField phoneF = new JTextField();
+        phoneL.setBounds(40, 220, 100, 25);
+        phoneF.setBounds(160, 220, 200, 25);
+
+        JButton addB = new JButton("Add Item");
+        addB.setBounds(120, 270, 120, 30);
+        JButton viewMine = new JButton("View My Items");
+        viewMine.setBounds(270, 270, 150, 30);
+        JButton logout = new JButton("Logout");
+        logout.setBounds(440, 10, 90, 25);
+
+        f.add(nameL); f.add(nameF);
+        f.add(catL); f.add(catBox);
+        f.add(qtyL); f.add(qtyF);
+        f.add(priceL); f.add(priceF);
+        f.add(unitL); f.add(unitF);
+        f.add(phoneL); f.add(phoneF);
+        f.add(addB); f.add(viewMine); f.add(logout);
+
+        addB.addActionListener(_ -> {
+            try {
+                String nm = nameF.getText().trim();
+                String cat = (String) catBox.getSelectedItem();
+                int qty = Integer.parseInt(qtyF.getText().trim());
+                double pr = Double.parseDouble(priceF.getText().trim());
+                String unit = unitF.getText().trim();
+                String phone = phoneF.getText().trim();
+
+                if (nm.isEmpty() || unit.isEmpty()) {
+                    JOptionPane.showMessageDialog(f, "Fill all fields properly.");
+                    return;
+                }
+                Item it = new Item();
+                it.id = itemIdCounter++;
+                it.name = nm;
+                it.category = cat;
+                it.quantity = qty;
+                it.pricePerUnit = pr;
+                it.unitDesc = unit;
+                it.addedBy = username;
+                it.farmerPhone = phone;
+                items.put(it.id, it);
+                // append to items file
+                try (FileWriter fw = new FileWriter(ITEMS_FILE, true)) {
+                    fw.write(it.id + "||" + it.name + "||" + it.category + "||" + it.quantity + "||" +
+                            it.pricePerUnit + "||" + it.unitDesc + "||" + it.addedBy + "||" + it.farmerPhone + "\n");
+                }
+                JOptionPane.showMessageDialog(f, "Item added!");
+                // clear fields
+                nameF.setText(""); qtyF.setText(""); priceF.setText(""); unitF.setText(""); phoneF.setText("");
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(f, "Invalid input. Check quantity / price.");
+            }
+        });
+
+        // View / Edit / Delete own items
+        viewMine.addActionListener(_ -> {
+            List<Item> myItems = new ArrayList<>();
+            for (Item it : items.values()) if (username.equals(it.addedBy)) myItems.add(it);
+
+            if (myItems.isEmpty()) {
+                JOptionPane.showMessageDialog(f, "You have not posted any items yet.");
+                return;
+            }
+
+            JDialog dialog = new JDialog(f, "My Items", true);
+            dialog.setSize(600, 420);
+            dialog.setLocationRelativeTo(f);
+            dialog.setLayout(null);
+
+            DefaultListModel<String> lm = new DefaultListModel<>();
+            for (Item it : myItems) lm.addElement(it.display());
+            JList<String> list = new JList<>(lm);
+            JScrollPane sp = new JScrollPane(list);
+            sp.setBounds(20, 20, 540, 260);
+            dialog.add(sp);
+
+            JButton editBtn = new JButton("Edit");
+            JButton delBtn = new JButton("Delete");
+            JButton closeBtn = new JButton("Close");
+            editBtn.setBounds(100, 300, 120, 30);
+            delBtn.setBounds(260, 300, 120, 30);
+            closeBtn.setBounds(420, 300, 120, 30);
+            dialog.add(editBtn); dialog.add(delBtn); dialog.add(closeBtn);
+
+            editBtn.addActionListener(_ -> {
+                int idx = list.getSelectedIndex();
+                if (idx < 0) { JOptionPane.showMessageDialog(dialog, "Select an item to edit."); return; }
+                Item sel = myItems.get(idx);
+                // prompt for new values
+                JTextField priceIn = new JTextField(String.valueOf(sel.pricePerUnit));
+                JTextField qtyIn = new JTextField(String.valueOf(sel.quantity));
+                JTextField unitIn = new JTextField(sel.unitDesc);
+                JTextField phoneIn = new JTextField(sel.farmerPhone);
+
+                JPanel panel = new JPanel(new GridLayout(0,1));
+                panel.add(new JLabel("Price (₹):")); panel.add(priceIn);
+                panel.add(new JLabel("Quantity:")); panel.add(qtyIn);
+                panel.add(new JLabel("Unit:")); panel.add(unitIn);
+                panel.add(new JLabel("Phone:")); panel.add(phoneIn);
+
+                int res = JOptionPane.showConfirmDialog(dialog, panel, "Edit Item (ID: " + sel.id + ")", JOptionPane.OK_CANCEL_OPTION);
+                if (res == JOptionPane.OK_OPTION) {
+                    try {
+                        double newPrice = Double.parseDouble(priceIn.getText().trim());
+                        int newQty = Integer.parseInt(qtyIn.getText().trim());
+                        String newUnit = unitIn.getText().trim();
+                        String newPhone = phoneIn.getText().trim();
+                        if (newUnit.isEmpty()) throw new Exception("unit empty");
+                        // update in-memory
+                        sel.pricePerUnit = newPrice;
+                        sel.quantity = newQty;
+                        sel.unitDesc = newUnit;
+                        sel.farmerPhone = newPhone;
+                        // persist: rewrite full items file
+                        rewriteItemsFile();
+                        // refresh lists
+                        lm.set(idx, sel.display());
+                        JOptionPane.showMessageDialog(dialog, "Item updated.");
+                    } catch (Exception ex) {
+                        JOptionPane.showMessageDialog(dialog, "Invalid values.");
+                    }
+                }
+            });
+
+            delBtn.addActionListener(_ -> {
+                int idx = list.getSelectedIndex();
+                if (idx < 0) { JOptionPane.showMessageDialog(dialog, "Select an item to delete."); return; }
+                Item sel = myItems.get(idx);
+                int conf = JOptionPane.showConfirmDialog(dialog, "Delete item ID " + sel.id + " ? This cannot be undone.", "Confirm Delete", JOptionPane.YES_NO_OPTION);
+                if (conf == JOptionPane.YES_OPTION) {
+                    items.remove(sel.id);
+                    rewriteItemsFile();
+                    lm.remove(idx);
+                    myItems.remove(idx);
+                    JOptionPane.showMessageDialog(dialog, "Item deleted.");
+                }
+            });
+
+            closeBtn.addActionListener(_ -> dialog.dispose());
+
+            dialog.setVisible(true);
+        });
+
+        logout.addActionListener(_ -> { f.dispose(); showLoginPage(); });
+
+        f.setVisible(true);
+    }
+
+    // ---------- Vendor Page ----------
+    private static void showVendorPage(String username) {
+        JFrame f = new JFrame("Vendor Dashboard");
+        f.setSize(760, 520);
+        f.setLayout(null);
+        f.setLocationRelativeTo(null);
+
+        JLabel w = new JLabel("Welcome, " + username + " (Vendor)", SwingConstants.CENTER);
+        w.setFont(new Font("Arial", Font.BOLD, 16));
+        w.setBounds(80, 10, 600, 30);
+        f.add(w);
+
+        DefaultListModel<String> model = new DefaultListModel<>();
+        JList<String> list = new JList<>(model);
+        JScrollPane scroll = new JScrollPane(list);
+        scroll.setBounds(30, 60, 680, 340);
+        f.add(scroll);
+
+        JButton refresh = new JButton("Refresh");
+        JButton addCart = new JButton("Add to Cart");
+        JButton viewCart = new JButton("View Cart");
+        JButton help = new JButton("Help");
+        JButton logout = new JButton("Logout");
+
+        refresh.setBounds(30, 420, 100, 30);
+        addCart.setBounds(150, 420, 120, 30);
+        viewCart.setBounds(290, 420, 120, 30);
+        help.setBounds(430, 420, 100, 30);
+        logout.setBounds(560, 420, 100, 30);
+
+        f.add(refresh); f.add(addCart); f.add(viewCart); f.add(help); f.add(logout);
+
+        Runnable populate = () -> {
+            model.clear();
+            for (Item it : items.values()) model.addElement(it.display());
+        };
+        populate.run();
+
+        List<CartItem> cart = new ArrayList<>();
+
+        refresh.addActionListener(_ -> populate.run());
+
+        addCart.addActionListener(_ -> {
+            int idx = list.getSelectedIndex();
+            if (idx < 0) { JOptionPane.showMessageDialog(f, "Select item first!"); return; }
+            Item it = items.get(parseId(list.getSelectedValue()));
+            String q = JOptionPane.showInputDialog(f, "Enter quantity (Available: " + it.quantity + "):");
+            try {
+                int qty = Integer.parseInt(q.trim());
+                if (qty <= 0 || qty > it.quantity) throw new Exception();
+                cart.add(new CartItem(it, qty));
+                JOptionPane.showMessageDialog(f, "Added to cart.");
+            } catch (Exception ex) { JOptionPane.showMessageDialog(f, "Invalid quantity!"); }
+        });
+
+        viewCart.addActionListener(_ -> {
+            if (cart.isEmpty()) { JOptionPane.showMessageDialog(f, "Cart is empty!"); return; }
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < cart.size(); i++) {
+                CartItem c = cart.get(i);
+                sb.append(String.format("[%d] %s x%d\n", i+1, c.item.name, c.qty));
+            }
+            String[] opts = {"Checkout", "Remove Item", "Cancel"};
+            int ch = JOptionPane.showOptionDialog(f, sb.toString(), "Cart", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, opts, opts[0]);
+            if (ch == 0) checkout(f, username, cart, populate);
+            else if (ch == 1) {
+                String s = JOptionPane.showInputDialog(f, "Enter cart item number to remove:");
+                try {
+                    int r = Integer.parseInt(s.trim());
+                    if (r <= 0 || r > cart.size()) throw new Exception();
+                    cart.remove(r - 1);
+                    JOptionPane.showMessageDialog(f, "Removed from cart.");
+                } catch (Exception ex) { JOptionPane.showMessageDialog(f, "Invalid number."); }
+            }
+        });
+
+        help.addActionListener(_ -> {
+            int idx = list.getSelectedIndex();
+            if (idx < 0) { JOptionPane.showMessageDialog(f, "Select an item first!"); return; }
+            Item it = items.get(parseId(list.getSelectedValue()));
+            String phone = it.farmerPhone == null ? "" : it.farmerPhone;
+            JOptionPane.showMessageDialog(f, "Farmer: " + it.addedBy + "\nContact: " + phone + "\n(Product: " + it.name + ")", "Help", JOptionPane.INFORMATION_MESSAGE);
+        });
+
+        logout.addActionListener(_ -> { f.dispose(); showLoginPage(); });
+
+        f.setVisible(true);
+    }
+
+    // ---------- Checkout ----------
+    private static void checkout(JFrame f, String username, List<CartItem> cart, Runnable refresh) {
+        String[] pay = {"UPI (Online)", "Cash on Delivery"};
+        int ch = JOptionPane.showOptionDialog(f, "Select payment type", "Payment", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, pay, pay[0]);
+        if (ch < 0) return;
+        String payType = (ch == 0 ? "UPI" : "COD");
+        String upi = "";
+        if ("UPI".equals(payType)) {
+            upi = JOptionPane.showInputDialog(f, "Enter your UPI ID:");
+            if (upi == null || upi.trim().isEmpty()) {
+                JOptionPane.showMessageDialog(f, "UPI ID required!");
+                return;
+            }
+        }
+
+        double total = 0;
+        for (CartItem c : cart) total += c.qty * c.item.pricePerUnit;
+
+        int confirm = JOptionPane.showConfirmDialog(f, "Total: ₹" + String.format("%.2f", total) + "\nPay: " + payType + (upi.isEmpty() ? "" : " (" + upi + ")") + "\nConfirm?");
+        if (confirm != JOptionPane.YES_OPTION) return;
+
+        String ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
+        for (CartItem c : cart) {
+            c.item.quantity -= c.qty;
+            String log = ts + "||" + username + "||" + c.item.id + "||" + c.item.name + "||" + c.qty + "||" + String.format("%.2f", c.qty * c.item.pricePerUnit) + "||" + payType + (payType.equals("UPI") ? "||" + upi : "");
+            appendPurchaseLog(log);
+        }
+        rewriteItemsFile();
+        cart.clear();
+        JOptionPane.showMessageDialog(f, "Purchase successful!");
+        refresh.run();
+    }
+
+    // ---------- Utilities ----------
+    private static int parseId(String s) {
+        try {
+            int st = s.indexOf('['), en = s.indexOf(']');
+            return Integer.parseInt(s.substring(st + 1, en));
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private static void rewriteItemsFile() {
+        try (FileWriter fw = new FileWriter(ITEMS_FILE)) {
+            for (Item it : items.values()) {
+                fw.write(it.id + "||" + it.name + "||" + it.category + "||" + it.quantity + "||" + it.pricePerUnit + "||" + it.unitDesc + "||" + it.addedBy + "||" + (it.farmerPhone == null ? "" : it.farmerPhone) + "\n");
+            }
+        } catch (Exception e) { e.printStackTrace(); }
+    }
+
+    private static void appendPurchaseLog(String log) {
+        try (FileWriter fw = new FileWriter(PURCHASE_FILE, true)) {
+            fw.write(log + "\n");
+        } catch (Exception e) { e.printStackTrace(); }
+    }
+}
